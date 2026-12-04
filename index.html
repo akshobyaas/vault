@@ -487,6 +487,19 @@
     .dialog-btns { display: flex; justify-content: flex-end; gap: 6px; margin-top: 12px; }
     .dialog-btns .btn { font-size: 17px; padding: 5px 18px; min-width: 80px; }
 
+    /* ── Share Ride dialog ── */
+    .share-date-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+    .share-date-row input[type="date"] { flex: 1; min-width: 0; }
+    .share-date-row label { font-size: 15px; white-space: nowrap; display: flex; gap: 3px; align-items: center; }
+    .share-date-row input[type="radio"] {
+      width: 16px; height: 16px; padding: 0; border-radius: 50%; flex: none; cursor: pointer;
+    }
+    .share-date-row input[type="radio"]:checked { background: radial-gradient(circle, #000 0 3px, #fff 4px); }
+    .share-date-row .btn { min-width: 0; padding: 3px 8px; }
+    #s-preview { min-height: 220px; font-family: inherit; font-size: 15px; background: #fff; }
+    .share-hint { font-size: 13px; color: #555; margin-top: 3px; }
+    #share-modal .dialog-btns { flex-wrap: wrap; }
+
     /* ── Context Menu ── */
     #ctx-menu {
       display: none; position: fixed;
@@ -824,6 +837,46 @@
   </div>
 </div>
 
+<!-- Share Ride Dialog -->
+<div class="modal-overlay" id="share-modal">
+  <div class="dialog">
+    <div class="titlebar">
+      <div class="titlebar-left"><span><img class="px" src="icons/moto-16.svg" alt=""></span><span>Share Ride</span></div>
+      <div class="winbtns"><div class="winbtn" role="button" tabindex="0" aria-label="Close" onclick="closeShareModal()">✕</div></div>
+    </div>
+    <div class="dialog-body">
+      <div class="field-row">
+        <label class="field-lbl" for="s-title">Ride title:</label>
+        <input id="s-title" type="text" autocomplete="off" oninput="updateSharePreview()" />
+      </div>
+      <div class="field-row">
+        <label class="field-lbl">Date(s):</label>
+        <div id="s-dates"></div>
+        <button class="btn" type="button" onclick="addShareDate()">➕ Add another date</button>
+        <div class="share-hint">More than one date = "Tentative Dates". Pick the most likely one.</div>
+      </div>
+      <div class="field-row">
+        <label class="field-lbl" for="s-time">Start time:</label>
+        <input id="s-time" type="time" value="06:00" oninput="updateSharePreview()" />
+      </div>
+      <div class="field-row">
+        <label class="field-lbl" for="s-note">Closing line (optional):</label>
+        <input id="s-note" type="text" autocomplete="off" value="Bartirenapa? 🙌" oninput="updateSharePreview()" />
+      </div>
+      <div class="field-row">
+        <label class="field-lbl" for="s-preview">Message (you can edit it):</label>
+        <textarea id="s-preview" oninput="shareEdited = true"></textarea>
+      </div>
+      <div class="dialog-btns">
+        <button class="btn" onclick="sendShareWhatsApp()">💬 WhatsApp</button>
+        <button class="btn hidden" id="s-native-btn" onclick="sendShareNative()">📤 Share…</button>
+        <button class="btn" onclick="copyShareText()">📋 Copy</button>
+        <button class="btn" onclick="closeShareModal()">✖ Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Add / Edit Prompt Dialog -->
 <div class="modal-overlay" id="prompt-modal">
   <div class="dialog">
@@ -894,6 +947,7 @@
   <div class="ctx-item" role="menuitem" tabindex="0" id="ctx-open" onclick="ctxOpen()">🌐 Open Link</div>
   <div class="ctx-item" role="menuitem" tabindex="0" id="ctx-copy" onclick="ctxCopy()">📋 Copy URL</div>
   <div class="ctx-sep"></div>
+  <div class="ctx-item hidden" role="menuitem" tabindex="0" id="ctx-share" onclick="ctxShare()">📤 Share to WhatsApp</div>
   <div class="ctx-item" role="menuitem" tabindex="0" id="ctx-edit" onclick="ctxEdit()">✏️ Edit</div>
   <div class="ctx-item hidden" role="menuitem" tabindex="0" id="ctx-newver" onclick="ctxNewVersion()">🔁 Save as New Version</div>
   <div class="ctx-item" role="menuitem" tabindex="0" onclick="ctxDelete()">🗑️ Delete</div>
@@ -1845,10 +1899,11 @@
       mode === 'links' ? '📋 Copy URL' : mode === 'rides' ? '📋 Copy Link' : '📋 Copy Prompt';
     document.getElementById('ctx-newver').classList.toggle('hidden', mode !== 'prompts');
     document.getElementById('ctx-edit').classList.remove('hidden');
+    document.getElementById('ctx-share').classList.toggle('hidden', mode !== 'rides');
     const menu = document.getElementById('ctx-menu');
     menu.style.transform = '';
     menu.style.left = Math.min(e.clientX, window.innerWidth - 180) + 'px';
-    menu.style.top  = Math.min(e.clientY, window.innerHeight - 170) + 'px';
+    menu.style.top  = Math.min(e.clientY, window.innerHeight - 210) + 'px';
     menu.classList.add('open');
   }
   function showCtxTouchMode(id) {
@@ -1857,6 +1912,7 @@
       mode === 'links' ? '📋 Copy URL' : mode === 'rides' ? '📋 Copy Link' : '📋 Copy Prompt';
     document.getElementById('ctx-newver').classList.toggle('hidden', mode !== 'prompts');
     document.getElementById('ctx-edit').classList.remove('hidden');
+    document.getElementById('ctx-share').classList.toggle('hidden', mode !== 'rides');
   }
   function hideCtx() {
     const m = document.getElementById('ctx-menu');
@@ -1880,6 +1936,113 @@
     hideCtx();
   }
   function ctxEdit()   { openEdit(ctxId); hideCtx(); }
+  function ctxShare()  { openShareRide(ctxId); hideCtx(); }
+
+  // ── Share a ride as a WhatsApp-ready message ──
+  let shareRideId = null, shareEdited = false;
+  function openShareRide(id) {
+    const r = rides.find(x => x.id === id); if (!r) return;
+    shareRideId = id; shareEdited = false;
+    document.getElementById('s-title').value = (r.name || r.destination || 'Ride').toUpperCase();
+    document.getElementById('s-time').value = '06:00';
+    const box = document.getElementById('s-dates'); box.innerHTML = '';
+    addShareDate(nextSaturday());
+    document.getElementById('s-native-btn').classList.toggle('hidden', !navigator.share);
+    updateSharePreview();
+    document.getElementById('share-modal').classList.add('open');
+    setTimeout(() => document.getElementById('s-title').focus(), 100);
+  }
+  function closeShareModal() { document.getElementById('share-modal').classList.remove('open'); }
+  function nextSaturday() {
+    const d = new Date(); d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7));
+    return isoDate(d);
+  }
+  const isoDate = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  function addShareDate(value) {
+    const box = document.getElementById('s-dates');
+    const rows = box.querySelectorAll('.share-date-row');
+    if (!value) { // default: the day after the last date picked
+      const last = rows.length ? rows[rows.length-1].querySelector('input[type="date"]').value : '';
+      const d = last ? new Date(last + 'T00:00') : new Date(); d.setDate(d.getDate() + 1); value = isoDate(d);
+    }
+    const row = document.createElement('div');
+    row.className = 'share-date-row';
+    row.innerHTML = `<input type="date" aria-label="Ride date" value="${escHtml(value)}" />
+      <label><input type="radio" name="s-likely" ${rows.length ? '' : 'checked'} /> Likely</label>
+      <button class="btn" type="button" aria-label="Remove date">✕</button>`;
+    row.querySelector('input[type="date"]').addEventListener('input', updateSharePreview);
+    row.querySelector('input[type="radio"]').addEventListener('change', updateSharePreview);
+    row.querySelector('button').addEventListener('click', () => {
+      if (box.children.length > 1) { row.remove(); updateSharePreview(); }
+    });
+    box.appendChild(row);
+    updateSharePreview();
+  }
+  // "2026-12-05" → { long: "Saturday, 5th December 2026", short: "5 Dec, Saturday" }
+  function fmtShareDate(iso) {
+    const d = new Date(iso + 'T00:00'); if (isNaN(d)) return null;
+    const n = d.getDate(), sfx = (n % 100 >= 11 && n % 100 <= 13) ? 'th' : ({1:'st',2:'nd',3:'rd'}[n % 10] || 'th');
+    const wd = d.toLocaleDateString('en-IN', { weekday: 'long' });
+    return {
+      long: `${wd}, ${n}${sfx} ${d.toLocaleDateString('en-IN', { month: 'long' })} ${d.getFullYear()}`,
+      short: `${n} ${d.toLocaleDateString('en-IN', { month: 'short' })}, ${wd}`,
+    };
+  }
+  function fmtShareTime(hhmm) {
+    const [h, m] = (hhmm || '').split(':').map(Number); if (!isFinite(h)) return '';
+    return `${(h % 12) || 12}:${String(m || 0).padStart(2,'0')} ${h < 12 ? 'AM' : 'PM'}`;
+  }
+  // 225 → "3 hr 45 min", 120 → "2 hrs" (plain text, no HTML)
+  function fmtShareDuration(min) {
+    const n = Math.round(Number(min)); if (!isFinite(n) || n <= 0) return '';
+    if (n < 60) return `${n} min`;
+    const h = Math.floor(n / 60), m = n % 60;
+    return m ? `${h} hr ${m} min` : `${h} hr${h > 1 ? 's' : ''}`;
+  }
+  function buildShareText() {
+    const r = rides.find(x => x.id === shareRideId); if (!r) return '';
+    const title = document.getElementById('s-title').value.trim() || 'RIDE';
+    const lines = [`🏍️ *RIDE: ${title}*`, ''];
+    const place = r.destination && !/^https?:\/\//i.test(r.destination) ? r.destination : (r.name || '');
+    if (place) lines.push(`📍 Destination: ${place}`, '');
+    const rows = [...document.querySelectorAll('#s-dates .share-date-row')]
+      .map(row => ({ d: fmtShareDate(row.querySelector('input[type="date"]').value), likely: row.querySelector('input[type="radio"]').checked }))
+      .filter(x => x.d);
+    if (rows.length === 1) lines.push(`📅 Date: ${rows[0].d.long}`);
+    else if (rows.length > 1) {
+      lines.push('📅 Tentative Dates:');
+      rows.forEach(x => lines.push(`• ${x.d.short}${x.likely ? ' (Most likely)' : ''}`));
+    }
+    if (rows.length) lines.push('');
+    const t = fmtShareTime(document.getElementById('s-time').value);
+    if (t) lines.push(`⏰ Start Time: ${t}`);
+    // Motorcycle numbers first (that's what the group rides); fall back to car
+    const km = r.bike_km || r.car_km, min = r.bike_min || r.car_min;
+    if (km) lines.push(`🛣️ Distance: ${fmtKm(km)} km (one way)`);
+    const dur = fmtShareDuration(min);
+    if (dur) lines.push(`🕒 Ride Time: Approx. ${dur}`);
+    if (r.link) lines.push('', `📍 Google Maps:`, r.link);
+    const note = document.getElementById('s-note').value.trim();
+    if (note) lines.push('', note);
+    return lines.join('\n');
+  }
+  function updateSharePreview() {
+    if (shareEdited || shareRideId == null) return; // don't wipe the user's manual edits
+    document.getElementById('s-preview').value = buildShareText();
+  }
+  const shareText = () => document.getElementById('s-preview').value;
+  function sendShareWhatsApp() {
+    // wa.me opens WhatsApp's chat picker on phones and WhatsApp Web on desktop
+    window.open('https://wa.me/?text=' + encodeURIComponent(shareText()), '_blank', 'noopener,noreferrer');
+  }
+  async function sendShareNative() {
+    try { await navigator.share({ text: shareText() }); }
+    catch (e) { if (e.name !== 'AbortError') showToast('⚠️ Could not open share sheet'); }
+  }
+  async function copyShareText() {
+    try { await navigator.clipboard.writeText(shareText()); showToast('📋 Message copied!'); }
+    catch { showToast('⚠️ Copy failed'); }
+  }
   function ctxNewVersion() { openPromptEdit(ctxId); hideCtx();
     setTimeout(() => document.getElementById('save-version-btn')?.focus(), 150);
   }
@@ -1985,7 +2148,7 @@
     if (!document.getElementById('start-menu').contains(e.target)) closeStart();
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { closeModal(); closePromptModal(); closeRideModal(); closeHelp(); hideCtx(); closeStart(); }
+    if (e.key === 'Escape') { closeModal(); closePromptModal(); closeRideModal(); closeShareModal(); closeHelp(); hideCtx(); closeStart(); }
     // Make the div-based controls (tabs, menus, chips, folders) work from the keyboard
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[role="button"],[role="tab"],[role="menuitem"]')) {
       e.preventDefault(); e.target.click();
