@@ -497,6 +497,9 @@
     .share-date-row input[type="radio"]:checked { background: radial-gradient(circle, #000 0 3px, #fff 4px); }
     .share-date-row .btn { min-width: 0; padding: 3px 8px; }
     #s-preview { min-height: 220px; font-family: inherit; font-size: 15px; background: #fff; }
+    .share-note-row { display: flex; gap: 6px; }
+    .share-note-row input { flex: 1; min-width: 0; }
+    .share-note-row .btn { min-width: 0; padding: 3px 10px; }
     .share-hint { font-size: 13px; color: #555; margin-top: 3px; }
     #share-modal .dialog-btns { flex-wrap: wrap; }
 
@@ -861,7 +864,11 @@
       </div>
       <div class="field-row">
         <label class="field-lbl" for="s-note">Closing line (optional):</label>
-        <input id="s-note" type="text" autocomplete="off" value="Bartirenapa? 🙌" oninput="updateSharePreview()" />
+        <div class="share-note-row">
+          <input id="s-note" type="text" autocomplete="off" oninput="updateSharePreview()" />
+          <button class="btn" type="button" title="Pick another line" aria-label="Pick another closing line" onclick="shuffleShareNote()">🎲</button>
+          <button class="btn" type="button" title="Clear" aria-label="Clear closing line" onclick="clearShareNote()">✕</button>
+        </div>
       </div>
       <div class="field-row">
         <label class="field-lbl" for="s-preview">Message (you can edit it):</label>
@@ -1940,11 +1947,27 @@
 
   // ── Share a ride as a WhatsApp-ready message ──
   let shareRideId = null, shareEdited = false;
+  // Closing lines for the share message — one is picked at random each time; 🎲 picks another
+  const SHARE_CLOSERS = [
+    'Bartirenapa? 🙌', 'Yaar yaar bartira? 🏍️', 'Ready aagi, helmet ready na? 🪖',
+    'Reply madi, count maadbeku 🙋', 'Miss maadbedi! 🏍️💨', 'Engine warm maadi 🔥',
+    'Bega reply madi 👇', "Who's in? 🙌", "Let's ride! 🏍️💨", 'Drop a 👍 if you\'re in',
+    'Tank full maadi, nanu ready 😎', 'Early start, good roads, great views 🌄',
+  ];
+  function shuffleShareNote() {
+    const el = document.getElementById('s-note');
+    const choices = SHARE_CLOSERS.filter(c => c !== el.value);
+    el.value = choices[Math.floor(Math.random() * choices.length)];
+    updateSharePreview();
+  }
+  function clearShareNote() { document.getElementById('s-note').value = ''; updateSharePreview(); }
   function openShareRide(id) {
     const r = rides.find(x => x.id === id); if (!r) return;
     shareRideId = id; shareEdited = false;
     document.getElementById('s-title').value = (r.name || r.destination || 'Ride').toUpperCase();
     document.getElementById('s-time').value = '06:00';
+    document.getElementById('s-note').value = '';
+    shuffleShareNote();
     const box = document.getElementById('s-dates'); box.innerHTML = '';
     addShareDate(nextSaturday());
     document.getElementById('s-native-btn').classList.toggle('hidden', !navigator.share);
