@@ -71,6 +71,57 @@ async function safeFetch(url, opts = {}) {
   }
 }
 
+// Prompt preview images all go into one Drive folder instead of loose in My Drive.
+// Set PROMPT_IMAGES_FOLDER_ID to use a folder of your choice; otherwise the app finds or creates
+// "My Vault - Prompt Images" in your Drive on the first upload.
+const PROMPT_IMAGES_FOLDER_NAME = 'My Vault - Prompt Images';
+let promptImagesFolderId = process.env.PROMPT_IMAGES_FOLDER_ID || null; // cached per warm instance
+async function getPromptImagesFolder(token, sheetId) {
+  if (promptImagesFolderId) return promptImagesFolderId;
+  const q = encodeURIComponent(`name='${PROMPT_IMAGES_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+  const { data } = await safeFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&pageSize=1`,
+    { headers: { Authorization: `Bearer ${token}` } });
+  if (data.files?.[0]?.id) return (promptImagesFolderId = data.files[0].id);
+  const { data: created } = await safeFetch('https://www.googleapis.com/drive/v3/files?fields=id', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: PROMPT_IMAGES_FOLDER_NAME, mimeType: 'application/vnd.google-apps.folder' }),
+  });
+  if (!created.id) throw new Error('Could not create the Drive folder for prompt images');
+  promptImagesFolderId = created.id;
+  await moveExistingPromptImages(token, sheetId, created.id); // one-time tidy-up of older uploads
+  return promptImagesFolderId;
+}
+
+// Runs once, when the folder is first made: moves images uploaded before the folder existed
+// (their Drive IDs are in the Prompts sheet's result column) into it. Failures are skipped.
+async function moveExistingPromptImages(token, sheetId, folderId) {
+  try {
+    const { data } = await safeFetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/Prompts!K2:K`,
+      { headers: { Authorization: `Bearer ${token}` } });
+    const ids = new Set();
+    for (const [v] of data.values || []) {
+      const m = String(v || '').match(/(?:lh3\.googleusercontent\.com\/d\/|drive\.google\.com\/(?:uc\?(?:[^#]*&)?id=|file\/d\/))([A-Za-z0-9_-]{10,100})/);
+      if (m) ids.add(m[1]);
+    }
+    let moved = 0;
+    const deadline = Date.now() + 6000; // never hold up the request for long
+    for (const id of [...ids].slice(0, 200)) {
+      if (Date.now() > deadline) break;
+      const { ok, data: f } = await safeFetch(`https://www.googleapis.com/drive/v3/files/${id}?fields=parents,trashed`,
+        { headers: { Authorization: `Bearer ${token}` } });
+      if (!ok || f.trashed || (f.parents || []).includes(folderId)) continue;
+      const remove = (f.parents || []).join(',');
+      const r = await safeFetch(`https://www.googleapis.com/drive/v3/files/${id}?addParents=${folderId}` +
+        (remove ? `&removeParents=${encodeURIComponent(remove)}` : '') + '&fields=id', {
+        method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}',
+      });
+      if (r.ok) moved++;
+    }
+    console.log(`[vault] moved ${moved} of ${ids.size} existing prompt images into the folder`);
+  } catch (e) { console.error('Moving existing prompt images failed', e.message); }
+}
+
 // ── Resource config: sheet tab name, column range, row <-> object mapping ──
 const RESOURCES = {
   links: {
@@ -233,7 +284,8 @@ module.exports = async function handler(req, res) {
       const safeName = String(filename || `prompt-${Date.now()}`).replace(/[^\w.\- ]/g, '_').slice(0, 100);
 
       const boundary = 'vaultupload' + crypto.randomBytes(12).toString('hex');
-      const metadata = JSON.stringify({ name: safeName, mimeType });
+      const folderId = await getPromptImagesFolder(token, SHEET_ID);
+      const metadata = JSON.stringify({ name: safeName, mimeType, parents: [folderId] });
       const multipartBody =
         `--${boundary}\r\n` +
         `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
@@ -285,6 +337,10 @@ module.exports = async function handler(req, res) {
 
     // ── GET — fetch all items of this type ──
     if (req.method === 'GET') {
+      // Opening Prompts makes sure the prompt images folder exists (and tidies older images into it once)
+      if (type === 'prompts' && !promptImagesFolderId) {
+        try { await getPromptImagesFolder(token, SHEET_ID); } catch (e) { console.error('Prompt images folder', e.message); }
+      }
       const { data } = await safeFetch(
         `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/${SHEET_NAME}!${cfg.range}`,
         { headers: { Authorization: `Bearer ${token}` } }
